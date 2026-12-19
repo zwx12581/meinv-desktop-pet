@@ -21,7 +21,7 @@ def time_phrase():
     if h<14: return random.choice(["中午啦，歇一会儿","记得吃饭哦","午休一下嘛"])
     if h<19: return random.choice(["下午好，在忙什么？","要不要喝口水","我看着你工作呢"])
     return random.choice(["晚上好呀~","今天辛苦啦","陪你放松一会儿"])
-H = 540
+H = 640
 
 # --- mesh warp (same as tools/make_anim.py) for custom images ---
 def warp(im, phase, action):
@@ -82,7 +82,7 @@ class Pet:
         # animated characters from assets/anim/<id>/meta.json
         self.chars = []
         adir = res('assets/anim')
-        order = ['v1','v2','v3','pink','office','beach','standard']
+        order = ['anime','v1','v2','v3','pink','office','beach','standard']
         if os.path.isdir(adir):
             for cid in order + sorted(os.listdir(adir)):
                 mp = os.path.join(adir, cid, 'meta.json')
@@ -99,6 +99,8 @@ class Pet:
         self.action = 'idle'; self.frame_i = 0; self.frame_dir = 1; self.act_until = 0
         self.facing = -1; self.lean_x = 0
         idx = self.cfg.get('char_idx', 0)
+        if not self.cfg.get('anime_default'):
+            idx = 0; self.cfg['anime_default'] = True; self.cfg.pop('custom', None)
         if self.cfg.get('custom') and os.path.exists(self.cfg['custom']):
             self.load_custom(self.cfg['custom'])
         else:
