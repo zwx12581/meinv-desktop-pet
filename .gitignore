@@ -1,2 +1,4 @@
 .venv/
+.venv-anim/
 __pycache__/
+assets-src/
