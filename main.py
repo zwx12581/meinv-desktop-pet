@@ -13,7 +13,14 @@ PHRASES = ["想我了吗？","陪你一会儿~","点我干嘛呀","今天也要�
 NEAR = ["你靠近啦~","要抱抱吗？","别跑，我追你","嘿嘿，被发现了"]
 PEEK = ["在干嘛呢？让我看看~","偷偷看你一下","嘿嘿，被我抓到了","你在忙什么呀","就看一眼，就一眼","嘘…别出声","我躲在这里呢","看到你啦！","是不是在想我？"]
 CAUGHT = ["哎呀，被发现啦！","啊！你看到我了","嘿嘿，溜了溜了"]
-H = 430
+def time_phrase():
+    h=time.localtime().tm_hour
+    if h<6: return random.choice(["这么晚还不睡呀…","夜里也要陪着你","困了就休息哦"])
+    if h<11: return random.choice(["早上好呀~","今天也要元气满满","吃早饭了吗？"])
+    if h<14: return random.choice(["中午啦，歇一会儿","记得吃饭哦","午休一下嘛"])
+    if h<19: return random.choice(["下午好，在忙什么？","要不要喝口水","我看着你工作呢"])
+    return random.choice(["晚上好呀~","今天辛苦啦","陪你放松一会儿"])
+H = 540
 
 # --- mesh warp (same as tools/make_anim.py) for custom images ---
 def warp(im, phase, action):
@@ -103,6 +110,9 @@ class Pet:
         self.from_pos = (self.x, self.y); self.to_pos = (self.x, self.y)
         self.peek_pos = self.full_pos = self.hidden_pos = (self.x, self.y)
         self.said_peek = False; self.retreat_at = 0
+        self.affection = self.cfg.get('affection', 0); self.clicks = 0; self.last_click = 0
+        self.last_mouse = (0,0); self.last_active = time.time(); self.mouse_speed = 0
+        self.hearts = []; self.look_seq = 0
         self.place(); self.root.withdraw()
         self.canvas.bind('<Button-1>', self.down); self.canvas.bind('<B1-Motion>', self.move)
         self.canvas.bind('<ButtonRelease-1>', self.up); self.canvas.bind('<Double-Button-1>', self.jump)
@@ -196,11 +206,20 @@ class Pet:
         self.bubble = self.canvas.create_oval(cx - bw // 2, by, cx + bw // 2, by + 40, fill='white', outline='#ff9ec6', width=2)
         self.btext = self.canvas.create_text(cx, by + 20, text=text, font=('Microsoft YaHei', 10), fill='#333')
         self.canvas.tag_raise(self.bubble); self.canvas.tag_raise(self.btext)
-        self.root.after(2600, self.clear_bubble)
+        # typewriter reveal
+        full = text
+        for i in range(1, len(full)+1):
+            self.root.after(i*45, lambda i=i: self.btext and self.canvas.itemconfig(self.btext, text=full[:i]))
+        self.root.after(2600 + len(full)*45, self.clear_bubble)
     def clear_bubble(self):
         try: self.canvas.delete(self.bubble); self.canvas.delete(self.btext)
         except Exception: pass
         self.bubble = self.btext = None
+    def spawn_hearts(self, n=6):
+        for _ in range(n):
+            x = self.w//2 + random.randint(-70,70); y = 120 + random.randint(-30,40)
+            hid = self.canvas.create_text(x, y, text='♥', font=('Microsoft YaHei', random.randint(14,26)), fill='#ff6fa5')
+            self.hearts.append([hid, x, y, random.uniform(-.6,.6), random.uniform(1.2,2.4), time.time()+1.6])
     def greet(self):
         self.act_until = time.time() + 2.2
     def down(self, e):
@@ -215,10 +234,18 @@ class Pet:
             self.mode = 'idle'; self.place()
     def up(self, e):
         if not self.moved:
-            if self.mode == 'peekcycle' and getattr(self, 'phase', '') in ('peek_hold', 'crawl_in', 'full_hold'):
+            now = time.time()
+            self.clicks = self.clicks+1 if now-self.last_click < 1.6 else 1; self.last_click = now
+            self.affection += 1; self.cfg['affection'] = self.affection; self.save_cfg()
+            if self.clicks >= 4:
+                self.say("好啦好啦，超喜欢你♥"); self.spawn_hearts(10); self.greet(); self.bounce(22); self.clicks = 0
+            elif self.mode == 'peekcycle' and getattr(self, 'phase', '') in ('peek_hold', 'crawl_in', 'full_hold') and self.affection < 30:
                 self.say(random.choice(CAUGHT)); self.retreat_at = time.time() + 0.9
+            elif self.mode == 'peekcycle' and getattr(self, 'phase', '') in ('peek_hold', 'crawl_in'):
+                self.say("不躲啦，出来陪你♥"); self.spawn_hearts(); self.set_phase('come_out', 1.0, self.full_pos); self.greet()
             else:
-                self.say(); self.greet(); self.bounce()
+                self.say(random.choice([time_phrase()] + PHRASES)); self.greet(); self.bounce()
+                if random.random() < .5: self.spawn_hearts(4)
         else:
             self.say("放这里呀？")
             self.root.after(5000, self.resume_peek)
@@ -227,7 +254,7 @@ class Pet:
         # double-click: come all the way out and wave instead of retreating
         self.retreat_at = 0
         if self.mode == 'peekcycle' and self.phase in ('peek_hold', 'crawl_in'):
-            self.set_phase('come_out', 1.1, self.full_pos); self.say("被你逮住啦，那就出来陪你~"); self.greet()
+            self.set_phase('come_out', 1.1, self.full_pos); self.say("被你逮住啦，那就出来陪你♥"); self.spawn_hearts(8); self.greet()
         else:
             self.bounce(26); self.greet(); self.say("嘿！")
     def resume_peek(self):
@@ -300,7 +327,7 @@ class Pet:
             self.tilt = target_tilt + (sway if abs(self.tilt_base) < 90 else sway * 0.4)
             self.place()
             if self.phase == 'crawl_in' and p > 0.75 and not self.said_peek:
-                self.said_peek = True; self.say(random.choice(PEEK))
+                self.said_peek = True; self.say(random.choice(PEEK+[time_phrase()]))
             if p >= 1:
                 if self.phase == 'crawl_in':
                     self.set_phase('peek_hold', random.uniform(3.5, 6.5))
@@ -308,14 +335,14 @@ class Pet:
                     self.greet(); self.set_phase('full_hold', random.uniform(2.5, 4.5))
                 else:
                     self.root.withdraw(); self.clear_bubble()
-                    self.set_phase('hidden', random.uniform(6, 15))
+                    idle=time.time()-self.last_active; self.set_phase('hidden', random.uniform(3,7) if idle>25 else random.uniform(8,16))
             return
         if self.phase in ('peek_hold', 'full_hold'):
             # look around mischievously: lean + tilt sway, gaze toward mouse
             mx, my = self.root.winfo_pointerxy()
             self.lean_x = max(-12, min(12, (mx - (self.x + self.w / 2)) / 30))
             base = self.tilt_base if self.phase == 'peek_hold' else self.tilt_base * 0.35
-            self.tilt = base + math.sin(now * 2.2) * 6
+            self.tilt = base + math.sin(now * 2.2) * 6 + math.sin(now*0.9)*4; self.lean_x += math.sin(now*1.7)*3
             self.y += math.sin(now * 3.1) * 0.35
             self.place()
             # cursor sneaks close -> she notices and slips away
@@ -343,11 +370,24 @@ class Pet:
         m.add_command(label='挥手', command=lambda: (self.greet(), self.say("嗨~看我看我")))
         m.add_command(label='跟随鼠标' if not self.follow else '停止跟随', command=lambda: setattr(self, 'follow', not self.follow))
         m.add_command(label='停下常驻', command=lambda: (setattr(self, 'mode', 'idle'), setattr(self, 'tilt', 0)))
+        m.add_command(label=f'好感度 ♥ {self.affection}', command=lambda: (self.say(time_phrase()), self.spawn_hearts(8)))
         m.add_separator(); m.add_command(label='退出', command=self.root.destroy)
         m.tk_popup(e.x_root, e.y_root)
     def tick(self):
         t = time.time() - self.t0
         mx, my = self.root.winfo_pointerxy()
+        moved = math.hypot(mx-self.last_mouse[0], my-self.last_mouse[1])
+        self.mouse_speed = self.mouse_speed*0.8 + moved*0.2
+        if moved > 3: self.last_active = time.time()
+        self.last_mouse = (mx, my)
+        for hh in list(self.hearts):
+            hh[1] += hh[3]; hh[2] -= hh[4]
+            try: self.canvas.coords(hh[0], hh[1], hh[2])
+            except Exception: pass
+            if time.time() > hh[5]:
+                try: self.canvas.delete(hh[0])
+                except Exception: pass
+                self.hearts.remove(hh)
         cx, cy = self.x + self.w / 2, self.y + H / 2
         dx, dy = mx - cx, my - cy; dist = math.hypot(dx, dy)
         # gaze/head follow: face + lean toward mouse
