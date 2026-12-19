@@ -1,4 +1,5 @@
-import tkinter as tk, random, os, sys, math, time, json
+import tkinter as tk, random, os, sys, math, time, json, threading, urllib.request
+from tkinter import simpledialog
 from tkinter import filedialog
 from PIL import Image, ImageTk
 
@@ -122,6 +123,42 @@ class Pet:
     def save_cfg(self):
         try: json.dump(self.cfg, open(cfg_path(), 'w', encoding='utf-8'))
         except Exception: pass
+    def llm_cfg(self):
+        return (self.cfg.get('api_base') or 'http://localhost:11434/v1').rstrip('/'), self.cfg.get('model') or ''
+    def llm_say(self, prompt, fallback):
+        # async OpenAI-compatible chat; any failure -> local phrase
+        if getattr(self,'llm_busy',False): self.say(fallback); return
+        self.llm_busy=True; self.say('想一想…')
+        base,model=self.llm_cfg()
+        def work():
+            text=None
+            try:
+                m=model
+                if not m:
+                    with urllib.request.urlopen(base+'/models',timeout=4) as r:
+                        m=json.load(r)['data'][0]['id']
+                body=json.dumps({'model':m,'messages':[
+                    {'role':'system','content':'你是桌面精灵美女，活泼调皮，用中文一两句话回复，不超过60字。'},
+                    {'role':'user','content':prompt}],'max_tokens':120,'temperature':0.8}).encode()
+                req=urllib.request.Request(base+'/chat/completions',data=body,headers={'Content-Type':'application/json','Authorization':'Bearer local'})
+                with urllib.request.urlopen(req,timeout=30) as r:
+                    text=json.load(r)['choices'][0]['message']['content'].strip()[:120]
+            except Exception:
+                text=None
+            self.llm_busy=False
+            self.root.after(0,lambda: self.say(text or fallback))
+        threading.Thread(target=work,daemon=True).start()
+    def chat(self):
+        q=simpledialog.askstring('和她聊天','跟她说什么？',parent=self.root)
+        if q: self.llm_say(q,random.choice(PHRASES)); self.greet()
+    def llm_settings(self):
+        base,model=self.llm_cfg()
+        b=simpledialog.askstring('本地大模型','API地址（OpenAI兼容）\nOllama默认 http://localhost:11434/v1\nMuse Glimmer本地服务填它的地址+/v1',initialvalue=base,parent=self.root)
+        if b is None: return
+        m=simpledialog.askstring('本地大模型','模型名（留空自动取第一个）',initialvalue=model,parent=self.root)
+        if m is None: return
+        self.cfg['api_base']=b.strip() or 'http://localhost:11434/v1'; self.cfg['model']=m.strip(); self.save_cfg()
+        self.say('设置好啦，点我试试~')
     def _set_frames(self, pil_frames):
         self.frames = {}
         self.flip_cache = {}
@@ -244,7 +281,7 @@ class Pet:
             elif self.mode == 'peekcycle' and getattr(self, 'phase', '') in ('peek_hold', 'crawl_in'):
                 self.say("不躲啦，出来陪你♥"); self.spawn_hearts(); self.set_phase('come_out', 1.0, self.full_pos); self.greet()
             else:
-                self.say(random.choice([time_phrase()] + PHRASES)); self.greet(); self.bounce()
+                self.llm_say('用户点了一下你，跟他打个招呼',random.choice([time_phrase()]+PHRASES)); self.greet(); self.bounce()
                 if random.random() < .5: self.spawn_hearts(4)
         else:
             self.say("放这里呀？")
@@ -367,6 +404,8 @@ class Pet:
         m.add_command(label='立即爬出来偷看', command=lambda: (setattr(self, 'mode', 'peekcycle'), self.start_peek()))
         m.add_command(label='躲起来', command=lambda: (setattr(self, 'mode', 'peekcycle'), self.set_phase('crawl_out', 0.7, self.hidden_pos)))
         m.add_command(label='沿边走动', command=lambda: (setattr(self, 'mode', 'walk'), setattr(self, 'tilt', 0)))
+        m.add_command(label='和她聊天…', command=self.chat)
+        m.add_command(label='本地大模型设置…', command=self.llm_settings)
         m.add_command(label='挥手', command=lambda: (self.greet(), self.say("嗨~看我看我")))
         m.add_command(label='跟随鼠标' if not self.follow else '停止跟随', command=lambda: setattr(self, 'follow', not self.follow))
         m.add_command(label='停下常驻', command=lambda: (setattr(self, 'mode', 'idle'), setattr(self, 'tilt', 0)))
